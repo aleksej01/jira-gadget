@@ -1,0 +1,25 @@
+modules:
+  jira:dashboardGadget:
+    - key: internal-graph-dashboard-gadget-ui-kit-2-hello-world-gadget
+      title: Internal-Graph
+      description: A hello world dashboard gadget.
+      thumbnail: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+      resource: main-resource
+      render: native
+      resolver:
+        function: resolver
+      edit:
+        resource: main-resource
+        render: native
+  function:
+    - key: resolver
+      handler: index.handler
+resources:
+  - key: main-resource
+    path: src/frontend/index.jsx
+app:
+  runtime:
+    name: nodejs22.x
+    memoryMB: 256
+    architecture: arm64
+  id: ari:cloud:ecosystem::app/727eb104-fcef-4a36-ab03-cad88c663710

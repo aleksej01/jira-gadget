@@ -1,0 +1,35 @@
+modules:
+  jira:dashboardGadget:
+    - key: jira-gadget-pie
+      resource: main-ui
+      title: Jira Pie Gadget
+      description: Select a filter and visualize aggregations in a donut chart
+      thumbnail: https://developer.atlassian.com/platform/forge/images/forge-icon.png
+      resolver:
+        function: resolver
+      viewportSize: large
+      config:
+        function: resolver
+  function:
+    - key: resolver
+      handler: index.run
+
+resources:
+  - key: main-ui
+    path: dist/frontend
+
+app:
+  runtime:
+    name: nodejs20.x
+  id: ari:cloud:ecosystem::app/1ba6a85d-8f42-4a1c-bcf9-d21c34406074
+
+permissions:
+  scopes:
+    - read:jira-user
+    - read:jira-work
+    - storage:app
+  content:
+    styles:
+      - unsafe-inline
+    scripts:
+      - unsafe-inline

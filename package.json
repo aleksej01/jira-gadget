@@ -1,0 +1,20 @@
+{
+  "name": "jira-pie-gadget",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "build:ui": "node ./scripts/build-ui.mjs",
+    "build": "npm run build:ui",
+    "lint": "echo 'no linter configured'"
+  },
+  "dependencies": {
+    "@forge/api": "*",
+    "@forge/bridge": "*",
+    "@forge/resolver": "*",
+    "react": "^18.2.0",
+    "react-dom": "^18.2.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.9"
+  }
+}
