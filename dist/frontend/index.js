@@ -27191,40 +27191,94 @@
     const [yNumericFieldId, setYNumericFieldId] = (0, import_react.useState)("customfield_10016");
     const [data, setData] = (0, import_react.useState)([]);
     const [loading, setLoading] = (0, import_react.useState)(false);
+    const [errorMsg, setErrorMsg] = (0, import_react.useState)("");
     (0, import_react.useEffect)(() => {
       (async () => {
-        const [f, fld] = await Promise.all([
-          (0, import_bridge.invoke)("getFilters", {}),
-          (0, import_bridge.invoke)("getFields", {})
-        ]);
-        setFilters(f);
-        setFields(fld);
-        if (f[0]) setSelectedFilterId(f[0].id);
-        const bu = fld.find((x) => x.name.toLowerCase() === "business unit" || x.name.toLowerCase() === "business units");
-        if (bu) setXGroupFieldId(bu.id);
-        else setXGroupFieldId("project");
+        try {
+          const [f, fld] = await Promise.all([
+            (0, import_bridge.invoke)("getFilters", {}),
+            (0, import_bridge.invoke)("getFields", {})
+          ]);
+          console.log("Fetched filters:", f);
+          console.log("Fetched fields:", fld);
+          console.log("Filters length:", f.length);
+          console.log("Fields length:", fld.length);
+          console.log("Sample field schemas:", fld.slice(0, 5).map((f2) => ({ id: f2.id, name: f2.name, schema: f2.schema })));
+          console.log("Sample filters:", f.slice(0, 3).map((f2) => ({ id: f2.id, name: f2.name, jql: f2.jql })));
+          setFilters(f);
+          setFields(fld);
+          if (f[0]) {
+            console.log("Setting first filter:", f[0]);
+            setSelectedFilterId(f[0].id);
+          }
+          const bu = fld.find((x) => x.name.toLowerCase() === "business unit" || x.name.toLowerCase() === "business units");
+          if (bu) {
+            console.log("Found business unit field:", bu);
+            setXGroupFieldId(bu.id);
+          } else {
+            console.log("No business unit field found, using project");
+            setXGroupFieldId("project");
+          }
+        } catch (error) {
+          console.error("Error loading data:", error);
+        }
       })();
     }, []);
     const selectedFilter = (0, import_react.useMemo)(
       () => filters.find((f) => f.id === selectedFilterId),
       [filters, selectedFilterId]
     );
-    (0, import_react.useEffect)(() => {
-      if (!selectedFilter || !xGroupFieldId) return;
+    async function generate() {
+      console.log("Generate clicked with:", { selectedFilter, xGroupFieldId, yOp, yNumericFieldId });
+      setErrorMsg("");
+      if (!selectedFilter || !xGroupFieldId) {
+        setErrorMsg("Please select a filter and a group-by field (X axis).");
+        return;
+      }
+      if (yOp !== "count" && !yNumericFieldId) {
+        setErrorMsg("Please select a numeric field for Y when using Sum/Avg.");
+        return;
+      }
+      if (!selectedFilter.jql) {
+        setErrorMsg("Selected filter has no JQL. Please choose a different filter.");
+        return;
+      }
       setLoading(true);
-      (0, import_bridge.invoke)("aggregate", {
-        jql: selectedFilter.jql,
-        // Backend expects xAxis as numeric op, yAxis as group field
-        xAxis: { operation: yOp, fieldId: yNumericFieldId },
-        yAxis: { fieldId: xGroupFieldId },
-        maxResults: 1e3
-      }).then(setData).finally(() => setLoading(false));
-    }, [selectedFilter == null ? void 0 : selectedFilter.id, selectedFilter == null ? void 0 : selectedFilter.jql, xGroupFieldId, yOp, yNumericFieldId]);
+      try {
+        console.log("Calling aggregate with:", {
+          jql: selectedFilter.jql,
+          xAxis: { operation: yOp, fieldId: yOp === "count" ? void 0 : yNumericFieldId },
+          yAxis: { fieldId: xGroupFieldId },
+          maxResults: 1e3
+        });
+        const res = await (0, import_bridge.invoke)("aggregate", {
+          jql: selectedFilter.jql,
+          // Backend expects xAxis as numeric op, yAxis as group field
+          xAxis: { operation: yOp, fieldId: yOp === "count" ? void 0 : yNumericFieldId },
+          yAxis: { fieldId: xGroupFieldId },
+          maxResults: 1e3
+        });
+        console.log("Aggregate response:", res);
+        setData(res);
+      } catch (e) {
+        console.error("Aggregate failed", e);
+        setErrorMsg((e == null ? void 0 : e.message) || "Failed to generate graph. Check console for details.");
+      } finally {
+        setLoading(false);
+      }
+    }
     const numericFields = fields.filter((f) => {
-      var _a2, _b2;
-      const t = ((_a2 = f.schema) == null ? void 0 : _a2.type) || ((_b2 = f.schema) == null ? void 0 : _b2.items);
-      return ["number", "integer"].includes(t);
+      var _a2;
+      const schema = f.schema;
+      if (!schema) return false;
+      const type = schema.type || ((_a2 = schema.items) == null ? void 0 : _a2.type);
+      if (["number", "integer", "float", "double"].includes(type)) return true;
+      if (schema.system === "timespent" || schema.system === "timeestimate" || schema.system === "timeoriginalestimate" || schema.system === "workratio") return true;
+      if (f.id.startsWith("customfield_") && (type === "number" || type === "integer" || schema.custom === "com.atlassian.jira.plugin.system.customfieldtypes:float" || schema.custom === "com.atlassian.jira.plugin.system.customfieldtypes:number")) return true;
+      return false;
     });
+    console.log("Numeric fields found:", numericFields.map((f) => ({ id: f.id, name: f.name, schema: f.schema })));
+    console.log("All fields for X axis:", fields.map((f) => ({ id: f.id, name: f.name, schema: f.schema })));
     const storyPoints = ((_a = fields.find((f) => f.name.toLowerCase() === "story points")) == null ? void 0 : _a.id) || "customfield_10016";
     const originalEstimate = "timetracking";
     const businessUnitId = (_b = fields.find((f) => f.name.toLowerCase() === "business unit" || f.name.toLowerCase() === "business units")) == null ? void 0 : _b.id;
@@ -27279,10 +27333,10 @@
             label: "Y op",
             value: yOp,
             onChange: (v) => setYOp(v),
-            options: [{ id: "sum", name: "Sum" }, { id: "avg", name: "Average" }]
+            options: [{ id: "count", name: "Count" }, { id: "sum", name: "Sum" }, { id: "avg", name: "Average" }]
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { opacity: yOp === "count" ? 0.5 : 1 }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
           FieldSelect,
           {
             label: "Y numeric field",
@@ -27290,20 +27344,11 @@
             onChange: (v) => setYNumericFieldId(v || void 0),
             options: numericFields.map((f) => ({ id: f.id, name: f.name }))
           }
-        ),
+        ) }),
         /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "grid", gap: 4 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { fontSize: 12, color: "#6B778C" }, children: "Y quick picks" }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { onClick: () => setYNumericFieldId(storyPoints), style: { padding: "6px 8px" }, children: "Story Points" }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { onClick: () => setYNumericFieldId(originalEstimate), style: { padding: "6px 8px" }, children: "Original estimate" })
-          ] })
-        ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "grid", gap: 4 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { fontSize: 12, color: "#6B778C" }, children: "Group by quick pick" }),
-          /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 8 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { onClick: () => setXGroupFieldId(businessUnitId || xGroupFieldId), style: { padding: "6px 8px" }, children: "Business Unit" }),
-            /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { onClick: () => setXGroupFieldId("project"), style: { padding: "6px 8px" }, children: "Project" })
-          ] })
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { fontSize: 12, color: "#6B778C" }, children: "Actions" }),
+          /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { display: "flex", gap: 8 }, children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("button", { onClick: generate, style: { padding: "6px 12px" }, children: loading ? "Generating\u2026" : "Generate" }) }),
+          errorMsg && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { fontSize: 11, color: "#DE350B", maxWidth: 200 }, children: errorMsg })
         ] })
       ] }),
       /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { style: { height: 16 } }),

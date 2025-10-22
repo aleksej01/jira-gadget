@@ -18,23 +18,42 @@ export default function App() {
   // X axis: group by (categorical) — default Business Units
   const [xGroupFieldId, setXGroupFieldId] = useState<string>('');
   // Y axis: numeric aggregation
-  const [yOp, setYOp] = useState<'sum' | 'avg'>('sum');
+  const [yOp, setYOp] = useState<'count' | 'sum' | 'avg'>('sum');
   const [yNumericFieldId, setYNumericFieldId] = useState<string | undefined>('customfield_10016');
   const [data, setData] = useState<Datum[]>([]);
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string>('');
 
   useEffect(() => {
     (async () => {
-      const [f, fld] = await Promise.all([
-        invoke<Filter[]>('getFilters', {}),
-        invoke<Field[]>('getFields', {}),
-      ]);
-      setFilters(f);
-      setFields(fld);
-      if (f[0]) setSelectedFilterId(f[0].id);
-      const bu = fld.find((x) => x.name.toLowerCase() === 'business unit' || x.name.toLowerCase() === 'business units');
-      if (bu) setXGroupFieldId(bu.id);
-      else setXGroupFieldId('project');
+      try {
+        const [f, fld] = await Promise.all([
+          invoke<Filter[]>('getFilters', {}),
+          invoke<Field[]>('getFields', {}),
+        ]);
+        console.log('Fetched filters:', f);
+        console.log('Fetched fields:', fld);
+        console.log('Filters length:', f.length);
+        console.log('Fields length:', fld.length);
+        console.log('Sample field schemas:', fld.slice(0, 5).map(f => ({ id: f.id, name: f.name, schema: f.schema })));
+        console.log('Sample filters:', f.slice(0, 3).map(f => ({ id: f.id, name: f.name, jql: f.jql })));
+        setFilters(f);
+        setFields(fld);
+        if (f[0]) {
+          console.log('Setting first filter:', f[0]);
+          setSelectedFilterId(f[0].id);
+        }
+        const bu = fld.find((x) => x.name.toLowerCase() === 'business unit' || x.name.toLowerCase() === 'business units');
+        if (bu) {
+          console.log('Found business unit field:', bu);
+          setXGroupFieldId(bu.id);
+        } else {
+          console.log('No business unit field found, using project');
+          setXGroupFieldId('project');
+        }
+      } catch (error) {
+        console.error('Error loading data:', error);
+      }
     })();
   }, []);
 
@@ -43,24 +62,73 @@ export default function App() {
     [filters, selectedFilterId]
   );
 
-  useEffect(() => {
-    if (!selectedFilter || !xGroupFieldId) return;
+  async function generate() {
+    console.log('Generate clicked with:', { selectedFilter, xGroupFieldId, yOp, yNumericFieldId });
+    setErrorMsg('');
+    
+    if (!selectedFilter || !xGroupFieldId) {
+      setErrorMsg('Please select a filter and a group-by field (X axis).');
+      return;
+    }
+    if (yOp !== 'count' && !yNumericFieldId) {
+      setErrorMsg('Please select a numeric field for Y when using Sum/Avg.');
+      return;
+    }
+    if (!selectedFilter.jql) {
+      setErrorMsg('Selected filter has no JQL. Please choose a different filter.');
+      return;
+    }
+    
     setLoading(true);
-    invoke<Datum[]>('aggregate', {
-      jql: selectedFilter.jql,
-      // Backend expects xAxis as numeric op, yAxis as group field
-      xAxis: { operation: yOp as any, fieldId: yNumericFieldId },
-      yAxis: { fieldId: xGroupFieldId },
-      maxResults: 1000,
-    })
-      .then(setData)
-      .finally(() => setLoading(false));
-  }, [selectedFilter?.id, selectedFilter?.jql, xGroupFieldId, yOp, yNumericFieldId]);
+    try {
+      console.log('Calling aggregate with:', {
+        jql: selectedFilter.jql,
+        xAxis: { operation: yOp, fieldId: yOp === 'count' ? undefined : yNumericFieldId },
+        yAxis: { fieldId: xGroupFieldId },
+        maxResults: 1000,
+      });
+      
+      const res = await invoke<Datum[]>('aggregate', {
+        jql: selectedFilter.jql,
+        // Backend expects xAxis as numeric op, yAxis as group field
+        xAxis: { operation: yOp as any, fieldId: yOp === 'count' ? undefined : yNumericFieldId },
+        yAxis: { fieldId: xGroupFieldId },
+        maxResults: 1000,
+      });
+      
+      console.log('Aggregate response:', res);
+      setData(res);
+    } catch (e: any) {
+      console.error('Aggregate failed', e);
+      setErrorMsg(e?.message || 'Failed to generate graph. Check console for details.');
+    } finally {
+      setLoading(false);
+    }
+  }
 
   const numericFields = fields.filter((f) => {
-    const t = f.schema?.type || f.schema?.items;
-    return ['number', 'integer'].includes(t);
+    const schema = f.schema;
+    if (!schema) return false;
+    
+    // Check for numeric types
+    const type = schema.type || schema.items?.type;
+    if (['number', 'integer', 'float', 'double'].includes(type)) return true;
+    
+    // Check for common Jira numeric field types
+    if (schema.system === 'timespent' || schema.system === 'timeestimate' || 
+        schema.system === 'timeoriginalestimate' || schema.system === 'workratio') return true;
+    
+    // Check for custom fields that might be numeric
+    if (f.id.startsWith('customfield_') && 
+        (type === 'number' || type === 'integer' || 
+         schema.custom === 'com.atlassian.jira.plugin.system.customfieldtypes:float' ||
+         schema.custom === 'com.atlassian.jira.plugin.system.customfieldtypes:number')) return true;
+    
+    return false;
   });
+
+  console.log('Numeric fields found:', numericFields.map(f => ({ id: f.id, name: f.name, schema: f.schema })));
+  console.log('All fields for X axis:', fields.map(f => ({ id: f.id, name: f.name, schema: f.schema })));
 
   const storyPoints = fields.find((f) => f.name.toLowerCase() === 'story points')?.id || 'customfield_10016';
   const originalEstimate = 'timetracking';
@@ -109,7 +177,6 @@ export default function App() {
           onChange={setSelectedFilterId}
           options={filters.map((f) => ({ id: f.id, name: f.name }))}
         />
-
         <FieldSelect
           label="X axis (group by)"
           value={xGroupFieldId}
@@ -121,38 +188,30 @@ export default function App() {
           label="Y op"
           value={yOp}
           onChange={(v) => setYOp(v as any)}
-          options={[{ id: 'sum', name: 'Sum' }, { id: 'avg', name: 'Average' }]}
+          options={[{ id: 'count', name: 'Count' }, { id: 'sum', name: 'Sum' }, { id: 'avg', name: 'Average' }]}
         />
 
-        <FieldSelect
-          label="Y numeric field"
-          value={yNumericFieldId || ''}
-          onChange={(v) => setYNumericFieldId(v || undefined)}
-          options={numericFields.map((f) => ({ id: f.id, name: f.name }))}
-        />
-
-        <div style={{ display: 'grid', gap: 4 }}>
-          <span style={{ fontSize: 12, color: '#6B778C' }}>Y quick picks</span>
-          <div style={{ display: 'flex', gap: 8 }}>
-            <button onClick={() => setYNumericFieldId(storyPoints)} style={{ padding: '6px 8px' }}>
-              Story Points
-            </button>
-            <button onClick={() => setYNumericFieldId(originalEstimate)} style={{ padding: '6px 8px' }}>
-              Original estimate
-            </button>
-          </div>
+        <div style={{ opacity: yOp === 'count' ? 0.5 : 1 }}>
+          <FieldSelect
+            label="Y numeric field"
+            value={yNumericFieldId || ''}
+            onChange={(v) => setYNumericFieldId(v || undefined)}
+            options={numericFields.map((f) => ({ id: f.id, name: f.name }))}
+          />
         </div>
 
         <div style={{ display: 'grid', gap: 4 }}>
-          <span style={{ fontSize: 12, color: '#6B778C' }}>Group by quick pick</span>
+          <span style={{ fontSize: 12, color: '#6B778C' }}>Actions</span>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button onClick={() => setXGroupFieldId(businessUnitId || xGroupFieldId)} style={{ padding: '6px 8px' }}>
-              Business Unit
-            </button>
-            <button onClick={() => setXGroupFieldId('project')} style={{ padding: '6px 8px' }}>
-              Project
+            <button onClick={generate} style={{ padding: '6px 12px' }}>
+              {loading ? 'Generating…' : 'Generate'}
             </button>
           </div>
+          {errorMsg && (
+            <div style={{ fontSize: 11, color: '#DE350B', maxWidth: 200 }}>
+              {errorMsg}
+            </div>
+          )}
         </div>
       </div>
 

@@ -12,7 +12,7 @@ modules:
         function: resolver
   function:
     - key: resolver
-      handler: index.run
+      handler: backend/index.run
 
 resources:
   - key: main-ui
